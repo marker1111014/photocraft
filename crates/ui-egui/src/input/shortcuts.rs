@@ -303,6 +303,30 @@ pub fn clipboard_keys(ctx: &egui::Context, typing: bool, raw: &mut egui::RawInpu
     raw.events = out;
 }
 
+/// Document switching keys (`Ctrl+Tab` / `Ctrl+Shift+Tab`) are application-level tab switchers.
+/// In Photoshop and modern window managers, they switch documents even when a menu is open,
+/// the menu bar has keyboard focus, or a dropdown is open.
+fn switch_document_keys(app: &mut PhotocraftApp, ctx: &egui::Context, fired: &[craft::ui::runtime::commands::Fired]) -> bool {
+    const COMMANDS: [(&str, &str); 2] = [("window.nextDocument", "Ctrl+Tab"), ("window.previousDocument", "Ctrl+Shift+Tab")];
+    for (id, default_sc) in COMMANDS {
+        if fired.iter().any(|f| f.command.id.as_str() == id) {
+            continue;
+        }
+        let main = effective_shortcut(app, id, Some(default_sc));
+        let keys: Vec<KeyboardShortcut> =
+            main.into_iter().chain(effective_alternates(app, id)).filter_map(|k| parse(&k)).collect();
+        if keys.iter().any(|sc| ctx.input_mut(|i| i.consume_shortcut(sc))) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            egui::Popup::close_all(ctx);
+            if crate::menus::is_enabled(app, id) {
+                let _ = crate::menus::invoke(app, ctx, id, json!({}));
+            }
+            return true;
+        }
+    }
+    false
+}
+
 /// The frame's key call, once per pass: runs the commands the runtime's keys fired in the pass before
 /// ([`crate::shortcut_dispatch::run_fired`]), then the held-key work of the app; Escape is [`escape_keys`]'s. The fired list is taken,
 /// so a second pass in one frame runs only what its own input fired. The main window runs no shortcuts while the
@@ -310,6 +334,9 @@ pub fn clipboard_keys(ctx: &egui::Context, typing: bool, raw: &mut egui::RawInpu
 pub fn handle(app: &mut PhotocraftApp, ctx: &egui::Context) {
     let fired = std::mem::take(&mut app.framework.fired);
     if crate::screen_picker::busy(app) {
+        return;
+    }
+    if !app.dialog_open() && app.discard.is_none() && switch_document_keys(app, ctx, &fired) {
         return;
     }
     crate::shortcut_dispatch::run_fired(app, ctx, &fired);
