@@ -7,13 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag or Version name for the release (e.g. v0.21.0-custom)'
+        description: 'Tag or Version name for the release (e.g. v0.24.6-custom)'
         required: false
         type: string
         default: ''
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: release-${{ github.ref_name }}
@@ -43,7 +45,7 @@ jobs:
         run: |
           $TAG = "${{ inputs.tag_name }}"
           if (-not $TAG) {
-            $TAG = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v0.21.0-custom" }
+            $TAG = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v0.24.6-custom" }
           }
           $ZIP_NAME = "photocraft-$TAG-windows-x64.zip"
           $EXE_NAME = "photocraft-$TAG-windows-x64.exe"
@@ -63,3 +65,64 @@ jobs:
           draft: false
           prerelease: false
 
+  build-web:
+    name: Build Web (WASM)
+    runs-on: ubuntu-latest
+    env:
+      TRUNK_VERSION: 0.21.14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Enable Rust caching
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-web
+
+      - name: Install trunk
+        run: |
+          curl --proto '=https' -fsSL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$HOME/.cargo/bin" trunk
+          trunk --version
+
+      - name: Build and package browser release
+        run: packaging/web/package.sh
+
+      - name: Prepare GitHub Pages artifact
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp -R target/web-package/photocraft-web-*/* _site/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Upload Web zip to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          name: PhotoCraft ${{ inputs.tag_name || github.ref_name }} (Custom)
+          files: dist/release/photocraft-web-*.zip
+          draft: false
+          prerelease: false
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: build-web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
